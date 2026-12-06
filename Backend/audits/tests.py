@@ -5,7 +5,7 @@ from accounts.models import User,Department
 from frameworks.models import Checklist, ChecklistItem, Framework
 from projects.models import Project,ProjectMember
 
-from .models import Audit, AuditSchedule,AuditorOrientation
+from .models import Audit, AuditSchedule, AuditorOrientation, Notification
 
 
 def make_user(username, role, department):
@@ -311,17 +311,21 @@ class AuditFlowTests(TestCase):
         self.assertEqual(team.patch(f"{url}/ncs/{nc_id}/", {"correction": "Recorded", "corrective_action": "Checklist step"}, format="json").status_code, 200)
         self.assertEqual(self.as_user(self.qms).get(f"{url}/").data["progress"]["ncs"]["awaiting_verification"], 1)
 
-        # QMS: rework, then accept.
+        # QMS attempts to verify or close -> 403 Forbidden
         qms = self.as_user(self.qms)
-        self.assertEqual(qms.patch(f"{url}/ncs/{nc_id}/", {"status": "REWORK_REQUIRED", "verification_remarks": "Add evidence"}, format="json").status_code, 200)
-        self.assertEqual(qms.get(f"{url}/").data["progress"]["ncs"]["rework_required"], 1)
-        self.assertEqual(qms.post(f"{url}/close/").status_code, 400)
-        self.assertEqual(qms.patch(f"{url}/ncs/{nc_id}/", {"status": "ACCEPTED"}, format="json").status_code, 200)
+        self.assertEqual(qms.patch(f"{url}/ncs/{nc_id}/", {"status": "REWORK_REQUIRED", "verification_remarks": "Add evidence"}, format="json").status_code, 403)
+        self.assertEqual(qms.post(f"{url}/close/").status_code, 403)
 
-        # Auditor re-checks the item, then QMS closes.
+        # Auditor: rework, then accept.
         auditor = self.as_user(self.auditor1)
+        self.assertEqual(auditor.patch(f"{url}/ncs/{nc_id}/", {"status": "REWORK_REQUIRED", "verification_remarks": "Add evidence"}, format="json").status_code, 200)
+        self.assertEqual(qms.get(f"{url}/").data["progress"]["ncs"]["rework_required"], 1)
+        self.assertEqual(auditor.post(f"{url}/close/").status_code, 400)
+        self.assertEqual(auditor.patch(f"{url}/ncs/{nc_id}/", {"status": "ACCEPTED"}, format="json").status_code, 200)
+
+        # Auditor re-checks the item, then closes.
         self.assertEqual(auditor.patch(f"{url}/checklist-items/{second['id']}/", {"result": "COMPLIANT"}, format="json").status_code, 200)
-        closed = self.as_user(self.qms).post(f"{url}/close/")
+        closed = auditor.post(f"{url}/close/")
         self.assertEqual(closed.status_code, 200, closed.data)
         self.assertEqual(Audit.objects.get(id=audit_id).status, Audit.Status.CLOSED)
 
@@ -462,3 +466,73 @@ class AuditFlowTests(TestCase):
             audit_checklist.items.count(),
             2
         )
+
+
+class NotificationEndpointTests(TestCase):
+    """Test suite covering the /api/notifications/ endpoints."""
+
+    def setUp(self):
+        self.dept = Department.objects.create(name="QA")
+        self.user = make_user("notif_user", User.Role.EMPLOYEE, self.dept)
+        self.other_user = make_user("notif_other", User.Role.EMPLOYEE, self.dept)
+        self.client = APIClient()
+
+    def test_notification_list_returns_user_notifications(self):
+        Notification.objects.create(
+            recipient=self.user,
+            notification_type=Notification.NotificationType.ANNUAL_AUDIT_PLAN,
+            title="Annual Audit Plan - 2026",
+            message="Plan created for 2026.",
+        )
+        Notification.objects.create(
+            recipient=self.user,
+            notification_type=Notification.NotificationType.AUDIT_REMINDER,
+            title="Audit Reminder",
+            message="Audit scheduled in 15 days.",
+        )
+        Notification.objects.create(
+            recipient=self.other_user,
+            notification_type=Notification.NotificationType.PROJECT,
+            title="Other Notification",
+            message="For other user",
+        )
+
+        self.client.force_authenticate(self.user)
+        response = self.client.get("/api/notifications/")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(response.data), 2)
+        by_title = {item["title"]: item for item in response.data}
+        self.assertEqual(
+            set(by_title.keys()),
+            {"Annual Audit Plan - 2026", "Audit Reminder"},
+        )
+        reminder = by_title["Audit Reminder"]
+        self.assertEqual(
+            reminder["notification_type"],
+            Notification.NotificationType.AUDIT_REMINDER,
+        )
+        self.assertIn("is_read", reminder)
+        self.assertIn("created_at", reminder)
+        self.assertNotIn("audit_year", reminder)
+
+    def test_mark_read_action(self):
+        notif = Notification.objects.create(
+            recipient=self.user,
+            notification_type=Notification.NotificationType.ANNUAL_AUDIT_PLAN,
+            title="Unread Plan",
+            message="Unread message",
+            is_read=False,
+        )
+
+        self.client.force_authenticate(self.user)
+        response = self.client.post(f"/api/notifications/{notif.id}/mark-read/")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.data["is_read"])
+        notif.refresh_from_db()
+        self.assertTrue(notif.is_read)
+
+    def test_unauthenticated_request_rejected(self):
+        response = self.client.get("/api/notifications/")
+        self.assertEqual(response.status_code, 401)
