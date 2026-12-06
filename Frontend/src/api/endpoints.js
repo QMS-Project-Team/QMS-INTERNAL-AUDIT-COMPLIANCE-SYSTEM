@@ -25,13 +25,16 @@ export const departmentsApi = {
     list: () => data(client.get("/auth/departments/")),
 };
 
-export const projectsApi = crud("/projects");
+export const projectsApi = {
+    ...crud("/projects"),
+    competitorCandidates: () => data(client.get("/projects/competitor-candidates/")),
+};
 export const projectMembersApi = (projectId) => crud(`/projects/${projectId}/members`);
 
 export const pocsApi = {
     // QMS: every PRIMARY / SECONDARY / ADDITIONAL POC across projects.
     list: () => data(client.get("/pocs/")),
-    // QMS: POCs from other projects who are not on an active audit.
+    // QMS: POCs from non-competitor other projects who are not on an active audit.
     eligibleAuditors: (projectId) => data(client.get(`/projects/${projectId}/eligible-auditors/`)),
 };
 

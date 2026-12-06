@@ -179,6 +179,20 @@ export default function ProjectDetailPage() {
                     <div><dt>Secondary POC</dt><dd>{pocName("SECONDARY") || <span className="danger-text">Not set</span>}</dd></div>
                     <div><dt>{canEdit ? "Members" : "POCs"}</dt><dd>{members.length}</dd></div>
                     <div><dt>Audit readiness</dt><dd><ReadinessBadge readiness={readiness} status={project.status} /></dd></div>
+                    <div>
+                        <dt>Competitor projects</dt>
+                        <dd>
+                            {project.competitor_project_details?.length ? (
+                                <span className="chip-row">
+                                    {project.competitor_project_details.map((c) => (
+                                        <Badge key={c.id} tone="amber" label={`${c.project_code} · ${c.name}`} />
+                                    ))}
+                                </span>
+                            ) : (
+                                <span className="muted">None</span>
+                            )}
+                        </dd>
+                    </div>
                 </dl>
                 {project.description && <p className="muted pre">{project.description}</p>}
             </div>

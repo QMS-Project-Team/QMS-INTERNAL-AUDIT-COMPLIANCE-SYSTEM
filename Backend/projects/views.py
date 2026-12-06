@@ -1,5 +1,7 @@
 from django.db import transaction
+from django.shortcuts import get_object_or_404
 
+from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 from rest_framework.response import Response
@@ -32,6 +34,11 @@ class ProjectViewSet(ModelViewSet):
                 IsDirector,
             ]
 
+        elif self.action == "competitor_candidates":
+            permission_classes = [
+                IsDirectorOrQMS,
+            ]
+
         else:
             permission_classes = [
                 IsAuthenticated,
@@ -48,6 +55,9 @@ class ProjectViewSet(ModelViewSet):
         queryset = Project.objects.select_related(
             "department",
             "project_owner"
+        ).prefetch_related(
+            "competitor_projects",
+            "competitor_projects__department",
         )
 
         if user.role == User.Role.DIRECTOR:
@@ -64,6 +74,23 @@ class ProjectViewSet(ModelViewSet):
         transaction.on_commit(
             lambda: send_project_created_notification.delay(project.id)
         )
+
+    @action(detail=False, methods=["get"], url_path="competitor-candidates")
+    def competitor_candidates(self, request):
+        """All projects across owners so Directors can mark cross-team competitors."""
+        projects = Project.objects.select_related("department").order_by("project_code")
+        data = [
+            {
+                "id": p.id,
+                "project_code": p.project_code,
+                "name": p.name,
+                "department": p.department_id,
+                "department_name": p.department.name,
+                "status": p.status,
+            }
+            for p in projects
+        ]
+        return Response(data)
 
 
 class ProjectMemberViewSet(ModelViewSet):
@@ -148,7 +175,12 @@ class EligibleAuditorListView(APIView):
     permission_classes = [IsQMS]
 
     def get(self, request, project_id):
+        project = get_object_or_404(Project, id=project_id)
 
+        competitor_ids = project.competitor_projects.values_list("id", flat=True)
+        competitor_member_ids = ProjectMember.objects.filter(
+            project_id__in=competitor_ids
+        ).values_list("employee_id", flat=True)
 
         active_auditor_ids = AuditorAssignment.objects.filter(
             audit__status__in=[
@@ -169,6 +201,10 @@ class EligibleAuditorListView(APIView):
             ]
         ).exclude(
             project_id=project_id
+        ).exclude(
+            project_id__in=competitor_ids
+        ).exclude(
+            employee_id__in=competitor_member_ids
         ).exclude(
             employee_id__in=active_auditor_ids
         ).select_related(

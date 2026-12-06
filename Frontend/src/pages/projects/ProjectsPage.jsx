@@ -13,7 +13,14 @@ import { PROJECT_STATUSES, ROLES, departmentLabel, getDepartments } from "../../
 import { canManageProjects } from "../../permissions";
 import { pocReadiness } from "../../workflow";
 
-const EMPTY = { project_code: "", name: "", department: "", description: "", status: "ACTIVE" };
+const EMPTY = {
+    project_code: "",
+    name: "",
+    department: "",
+    description: "",
+    status: "ACTIVE",
+    competitor_projects: [],
+};
 
 export function ReadinessBadge({ readiness, status }) {
     if (status && status !== "ACTIVE") return <Badge value="INACTIVE" label="Inactive" />;
@@ -25,11 +32,26 @@ export function ReadinessBadge({ readiness, status }) {
 export function ProjectForm({ project, onClose, onSaved }) {
     const departments = getDepartments();
     const [form, setForm] = useState(
-        project ? { ...EMPTY, ...project } : { ...EMPTY, department: departments[0]?.id ?? "" }
+        project
+            ? { ...EMPTY, ...project, competitor_projects: project.competitor_projects || [] }
+            : { ...EMPTY, department: departments[0]?.id ?? "" }
     );
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState("");
+    const { data: allProjects, loading: loadingCandidates } = useLoad(() => projectsApi.competitorCandidates());
+    const candidates = (allProjects || []).filter((p) => p.id !== project?.id);
     const set = (key) => (e) => setForm({ ...form, [key]: e.target.value });
+    const toggleCompetitor = (id) => {
+        setForm((prev) => {
+            const current = prev.competitor_projects || [];
+            return {
+                ...prev,
+                competitor_projects: current.includes(id)
+                    ? current.filter((x) => x !== id)
+                    : [...current, id],
+            };
+        });
+    };
 
     const submit = async (e) => {
         e.preventDefault();
@@ -41,6 +63,7 @@ export function ProjectForm({ project, onClose, onSaved }) {
             department: Number(form.department),
             description: form.description,
             status: form.status,
+            competitor_projects: (form.competitor_projects || []).map(Number),
         };
         try {
             const saved = project ? await projectsApi.update(project.id, body) : await projectsApi.create(body);
@@ -84,6 +107,33 @@ export function ProjectForm({ project, onClose, onSaved }) {
                 </Field>
                 <Field label="Description" full>
                     <textarea className="input" rows={3} value={form.description} onChange={set("description")} />
+                </Field>
+                <Field
+                    label="Competitor projects"
+                    hint="Members of marked competitor projects cannot audit this project (and vice versa)."
+                    full
+                >
+                    {loadingCandidates ? (
+                        <span className="muted small">Loading projects…</span>
+                    ) : candidates.length === 0 ? (
+                        <span className="muted small">No other projects exist yet.</span>
+                    ) : (
+                        <div className="competitor-picker">
+                            {candidates.map((c) => (
+                                <label key={c.id} className="check">
+                                    <input
+                                        type="checkbox"
+                                        checked={(form.competitor_projects || []).includes(c.id)}
+                                        onChange={() => toggleCompetitor(c.id)}
+                                    />
+                                    <span>
+                                        <span className="mono">{c.project_code}</span> · {c.name}{" "}
+                                        <span className="muted">({c.department_name})</span>
+                                    </span>
+                                </label>
+                            ))}
+                        </div>
+                    )}
                 </Field>
                 {!project && (
                     <p className="field-hint field-full">You will be recorded as the project owner.</p>
@@ -130,6 +180,7 @@ export default function ProjectsPage() {
         setData((list) => (isEdit ? list.map((p) => (p.id === saved.id ? saved : p)) : [saved, ...list]));
         notify(isEdit ? "Project updated." : "Project created.");
         setDialog(null);
+        reload();
     };
 
     const remove = async (project) => {
@@ -193,6 +244,15 @@ export default function ProjectsPage() {
                                         <td>
                                             <Link to={`/projects/${p.id}`} className="link"><strong>{p.name}</strong></Link>
                                             {p.description && <div className="muted clamp">{p.description}</div>}
+                                            {p.competitor_project_details?.length > 0 && (
+                                                <div className="chip-row competitor-row">
+                                                    {p.competitor_project_details.map((c) => (
+                                                        <span key={c.id} className="chip mono" title={`Competitor: ${c.name}`}>
+                                                            Competitor: {c.project_code}
+                                                        </span>
+                                                    ))}
+                                                </div>
+                                            )}
                                         </td>
                                         <td>{departmentLabel(p.department)}</td>
                                         <td>{p.project_owner_name}</td>

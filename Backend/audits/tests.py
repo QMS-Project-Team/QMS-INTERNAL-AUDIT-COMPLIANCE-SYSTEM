@@ -467,6 +467,66 @@ class AuditFlowTests(TestCase):
             2
         )
 
+    def test_competitor_project_member_excluded_and_blocked_on_assignment(self):
+        audit_id = self.create_audit()
+
+        # Director marks Project 2 (auditor1's project) as a competitor of Project 1.
+        director = self.as_user(self.director)
+        resp = director.patch(
+            f"/api/projects/{self.project.id}/",
+            {"competitor_projects": [self.project2.id]},
+            format="json",
+        )
+        self.assertEqual(resp.status_code, 200, resp.data)
+
+        qms = self.as_user(self.qms)
+        eligible = qms.get(f"/api/projects/{self.project.id}/eligible-auditors/").data
+        eligible_ids = [item["employee"] for item in eligible]
+        self.assertNotIn(self.auditor1.id, eligible_ids)
+        self.assertIn(self.auditor2.id, eligible_ids)
+
+        blocked = qms.post(
+            f"/api/audits/{audit_id}/assignments/",
+            {"auditor": self.auditor1.id, "assignment_type": "PRIMARY"},
+            format="json",
+        )
+        self.assertEqual(blocked.status_code, 400)
+
+        # Removing the competitor link restores eligibility and allows assignment.
+        director = self.as_user(self.director)
+        self.assertEqual(
+            director.patch(
+                f"/api/projects/{self.project.id}/",
+                {"competitor_projects": []},
+                format="json",
+            ).status_code,
+            200,
+        )
+
+        # Symmetrical: marking Project 1 on Project 3 blocks auditor2 too.
+        self.assertEqual(
+            director.patch(
+                f"/api/projects/{self.project3.id}/",
+                {"competitor_projects": [self.project.id]},
+                format="json",
+            ).status_code,
+            200,
+        )
+        qms = self.as_user(self.qms)
+        blocked_sym = qms.post(
+            f"/api/audits/{audit_id}/assignments/",
+            {"auditor": self.auditor2.id, "assignment_type": "SECONDARY"},
+            format="json",
+        )
+        self.assertEqual(blocked_sym.status_code, 400)
+
+        allowed = qms.post(
+            f"/api/audits/{audit_id}/assignments/",
+            {"auditor": self.auditor1.id, "assignment_type": "PRIMARY"},
+            format="json",
+        )
+        self.assertEqual(allowed.status_code, 201, allowed.data)
+
 
 class NotificationEndpointTests(TestCase):
     """Test suite covering the /api/notifications/ endpoints."""

@@ -10,6 +10,14 @@ class ProjectSerializer(serializers.ModelSerializer):
         read_only=True
     )
 
+    competitor_projects = serializers.PrimaryKeyRelatedField(
+        many=True,
+        queryset=Project.objects.all(),
+        required=False,
+    )
+
+    competitor_project_details = serializers.SerializerMethodField()
+
     class Meta:
         model = Project
         fields = [
@@ -21,6 +29,8 @@ class ProjectSerializer(serializers.ModelSerializer):
             "project_owner_name",
             "description",
             "status",
+            "competitor_projects",
+            "competitor_project_details",
             "created_at",
             "updated_at",
         ]
@@ -29,8 +39,28 @@ class ProjectSerializer(serializers.ModelSerializer):
             "id",
             "project_owner",
             "project_owner_name",
+            "competitor_project_details",
             "created_at",
             "updated_at",
+        ]
+
+    def validate_competitor_projects(self, competitors):
+        if self.instance and any(p.id == self.instance.id for p in competitors):
+            raise serializers.ValidationError(
+                "A project cannot be marked as its own competitor."
+            )
+        return competitors
+
+    def get_competitor_project_details(self, obj):
+        return [
+            {
+                "id": comp.id,
+                "project_code": comp.project_code,
+                "name": comp.name,
+                "department": comp.department_id,
+                "department_name": comp.department.name,
+            }
+            for comp in obj.competitor_projects.all().order_by("project_code")
         ]
 
 

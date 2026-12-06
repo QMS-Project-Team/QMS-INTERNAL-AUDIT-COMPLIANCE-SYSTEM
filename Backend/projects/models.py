@@ -39,6 +39,12 @@ class Project(models.Model):
         default=Status.ACTIVE
     )
 
+    competitor_projects = models.ManyToManyField(
+        "self",
+        symmetrical=True,
+        blank=True,
+    )
+
     created_at = models.DateTimeField(
         auto_now_add=True
     )

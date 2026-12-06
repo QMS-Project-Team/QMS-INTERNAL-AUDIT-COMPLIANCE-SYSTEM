@@ -126,7 +126,7 @@ function AssignmentSection({ audit, eligible, isQMS, run, busy }) {
                             {busy === "assign" ? "Assigning…" : "Assign"}
                         </button>
                         <span className="field-hint">
-                            Eligible: POCs of other projects who aren't on another active audit. The audit becomes Assigned once both roles are filled.
+                            Eligible: POCs of non-competitor other projects who aren't on another active audit. The audit becomes Assigned once both roles are filled.
                         </span>
                     </form>
                 </>

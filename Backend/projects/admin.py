@@ -25,6 +25,8 @@ class ProjectAdmin(admin.ModelAdmin):
         "name",
     )
 
+    filter_horizontal = ("competitor_projects",)
+
 
 @admin.register(ProjectMember)
 class ProjectMemberAdmin(admin.ModelAdmin):

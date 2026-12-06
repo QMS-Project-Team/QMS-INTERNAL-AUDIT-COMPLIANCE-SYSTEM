@@ -295,6 +295,22 @@ class AuditorAssignmentSerializer(serializers.ModelSerializer):
                 "Auditor cannot belong to the audited project."
             )
 
+        # 4b. Employee cannot belong to a competitor project
+        competitor_membership = ProjectMember.objects.filter(
+            employee=auditor,
+            project__in=audit.project.competitor_projects.all(),
+        ).select_related("project").first()
+
+        if competitor_membership:
+            raise serializers.ValidationError(
+                {
+                    "auditor": (
+                        "Auditor cannot belong to a competitor project "
+                        f"({competitor_membership.project.project_code})."
+                    )
+                }
+            )
+
         # 5. Prevent duplicate assignment of same employee
         if AuditorAssignment.objects.filter(
             audit=audit,
