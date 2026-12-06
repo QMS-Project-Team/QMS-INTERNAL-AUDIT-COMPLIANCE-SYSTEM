@@ -154,18 +154,14 @@ class NotificationViewSet(viewsets.ReadOnlyModelViewSet):
 
 
 class NotificationSerializer(serializers.ModelSerializer):
-    audit_year = serializers.IntegerField(
-        source="annual_audit_plan.audit_year",
-        read_only=True,
-    )
-
     class Meta:
         model = Notification
         fields = [
             "id",
+            "notification_type",
             "title",
             "message",
-            "audit_year",
             "is_read",
             "created_at",
         ]
+        read_only_fields = fields
