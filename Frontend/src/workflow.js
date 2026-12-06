@@ -3,7 +3,7 @@
 // assigns Primary + Secondary → auditors complete orientation → QMS schedules
 // (T-15) and records Combined (T-15) + Individual (T-7) confirmations →
 // auditor starts and evaluates the checklist → NCs: auditor finding/risk action,
-// audited team corrective actions, QMS verification → QMS closes.
+// audited team corrective actions, auditor verification → auditor closes.
 
 export const STAGES = [
     { key: "assign", label: "Awaiting assignment", owner: "QMS" },
@@ -13,13 +13,13 @@ export const STAGES = [
     { key: "ready", label: "Ready to start", owner: "Auditors" },
     { key: "evaluating", label: "Evaluating checklist", owner: "Auditors" },
     { key: "nc_team", label: "NC action due", owner: "Audited team" },
-    { key: "nc_verify", label: "NC verification", owner: "QMS" },
+    { key: "nc_verify", label: "NC verification", owner: "Auditors" },
     { key: "nc_recheck", label: "Re-check items", owner: "Auditors" },
-    { key: "close", label: "Ready to close", owner: "QMS" },
+    { key: "close", label: "Ready to close", owner: "Auditors" },
     { key: "closed", label: "Closed", owner: "" },
 ];
 
-export const QMS_STAGES = ["assign", "schedule", "confirm", "nc_verify", "close"];
+export const QMS_STAGES = ["assign", "schedule", "confirm"];
 
 export const stageMeta = (key) => STAGES.find((s) => s.key === key);
 

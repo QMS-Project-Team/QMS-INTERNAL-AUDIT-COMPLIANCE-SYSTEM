@@ -30,9 +30,9 @@ function auditorStatus(audit) {
         case "nc_team":
             return { tone: "live", text: "Waiting on the audited team's corrective actions" };
         case "nc_verify":
-            return { tone: "live", text: "Waiting on QMS to verify NCs" };
+            return { tone: "action", text: "Verify non-conformities" };
         case "close":
-            return { tone: "live", text: "Waiting on QMS to close" };
+            return { tone: "action", text: "Ready to close audit" };
         case "closed":
             return { tone: "wait", text: "Closed" };
         default:
@@ -179,7 +179,7 @@ function TeamAudits({ audits }) {
                 </div>
             )}
             <p className="table-note muted">
-                For each NC, your team fills the correction, corrective action and preventive action. QMS then verifies them.
+                For each NC, your team fills the correction, corrective action and preventive action. The assigned auditor then verifies them.
             </p>
         </div>
     );
@@ -191,7 +191,7 @@ const GUIDELINES = [
     "Audit against the checklist and record what you checked in the remarks.",
     "Log every non-conformity within 2 days: the finding and the risk action are yours to fill.",
     "Suggestions for improvement are not NCs.",
-    "Once QMS accepts an NC, mark that item compliant so the audit can close.",
+    "Once the assigned auditor accepts an NC, mark that item compliant so the audit can close.",
 ];
 
 export default function EmployeeDashboard({ user }) {

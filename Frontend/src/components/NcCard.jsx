@@ -65,7 +65,7 @@ function FieldGroup({ title, owner, fields, nc, editable, onSave }) {
 
 /**
  * A non-conformity: auditor fills finding + risk action, the audited team fills
- * correction / corrective / preventive action, QMS accepts or asks for rework.
+ * correction / corrective / preventive action, auditor accepts or asks for rework.
  * `role` is "auditor" | "team" | "qms" | "viewer".
  */
 export default function NcCard({ auditId, nc, role, onChanged }) {
@@ -122,21 +122,21 @@ export default function NcCard({ auditId, nc, role, onChanged }) {
                     fields={TEAM_FIELDS}
                     nc={nc}
                     editable={role === "team" && !locked}
-                    onSave={(draft) => patch(draft, "Actions submitted for QMS verification.")}
+                    onSave={(draft) => patch(draft, "Actions submitted for auditor verification.")}
                 />
             </div>
 
             <div className="nc-verify">
                 <div className="nc-group-head">
                     <strong>Verification</strong>
-                    <span className="owner-tag">QMS</span>
+                    <span className="owner-tag">Auditor</span>
                 </div>
                 {nc.verified_at && (
                     <p className="muted small">
                         {nc.status === "ACCEPTED" ? "Accepted" : "Rework requested"} by {nc.verified_by_name} · {formatDateTime(nc.verified_at)}
                     </p>
                 )}
-                {role === "qms" && !locked ? (
+                {role === "auditor" && !locked ? (
                     <>
                         <textarea className="input" rows={2} value={remarks} placeholder="Verification remarks"
                             onChange={(e) => setRemarks(e.target.value)} />

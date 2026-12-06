@@ -335,7 +335,7 @@ function NcSection({ audit, ncs, ncRole, reload }) {
     return (
         <>
             <p className="field-hint">
-                The auditor logs the finding and risk action within 2 days. The audited team then fills the correction, corrective and preventive actions, and QMS verifies. An NC should close within 10 days.
+                The auditor logs the finding and risk action within 2 days. The audited team then fills the correction, corrective and preventive actions, and the auditor verifies. An NC should close within 10 days.
             </p>
             <div className="nc-list">
                 {ncs.map((nc) => (
@@ -346,7 +346,7 @@ function NcSection({ audit, ncs, ncRole, reload }) {
     );
 }
 
-function CloseSection({ audit, isQMS, run, busy }) {
+function CloseSection({ audit, isAuditor, run, busy }) {
     const checklist = audit.progress?.checklist || {};
     const ncs = audit.progress?.ncs || {};
     const conditions = [
@@ -365,13 +365,13 @@ function CloseSection({ audit, isQMS, run, busy }) {
                     <span key={c.label} className={c.ok ? "ok" : "todo"}>{c.ok ? "✓" : "○"} {c.label}</span>
                 ))}
             </div>
-            {isQMS ? (
+            {isAuditor ? (
                 <button className="btn btn-success" disabled={!ready || busy === "close"}
                     onClick={() => run("close", () => auditsApi.close(audit.id), `${audit.audit_code} closed.`)}>
                     {busy === "close" ? "Closing…" : "Close audit"}
                 </button>
             ) : (
-                <span className="muted">QMS closes the audit.</span>
+                <span className="muted">Assigned auditor closes the audit.</span>
             )}
         </div>
     );
@@ -480,12 +480,12 @@ export default function AuditDetailPage() {
                 <ExecutionSection audit={audit} ncs={ncs} isAuditor={isAuditor} run={run} busy={busy} reload={reload} />
             </Section>
 
-            <Section id="ncs" step={6} title="Non-conformities" owner="Auditor · Audited team · QMS" state={steps[6].state}>
+            <Section id="ncs" step={6} title="Non-conformities" owner="Auditor · Audited team" state={steps[6].state}>
                 <NcSection audit={audit} ncs={ncs} ncRole={ncRole} reload={reload} />
             </Section>
 
-            <Section step={7} title="Close audit" owner="QMS" state={steps[7].state}>
-                {started ? <CloseSection audit={audit} isQMS={isQMS} run={run} busy={busy} /> : (
+            <Section step={7} title="Close audit" owner="Auditor" state={steps[7].state}>
+                {started ? <CloseSection audit={audit} isAuditor={isAuditor} run={run} busy={busy} /> : (
                     <EmptyState title="Not started yet" text="An audit can be closed once every item is compliant and every NC is accepted." />
                 )}
             </Section>
