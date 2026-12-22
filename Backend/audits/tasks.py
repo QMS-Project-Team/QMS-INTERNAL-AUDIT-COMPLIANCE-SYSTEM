@@ -1,18 +1,27 @@
 
+import logging
+import uuid
+from datetime import datetime, time, timedelta
+from zoneinfo import ZoneInfo
+
 from celery import shared_task
 from django.contrib.auth import get_user_model
-from django.core.mail import send_mail ,get_connection
+from django.core.mail import send_mail
+from django.db.models import F, Q
 from django.utils import timezone
-from django.conf import settings 
+from django.conf import settings
 from .models import (
     AnnualAuditPlan,
+    Audit,
     Notification,
     Project,
     AuditorAssignment,
     AuditReminderLog,
     AuditSchedule
 )
-from datetime import timedelta
+from projects.models import ProjectMember
+
+logger = logging.getLogger(__name__)
 @shared_task
 def test_celery_task():
     return "Celery is working with the QMS project!"
@@ -57,21 +66,14 @@ def send_annual_audit_plan_notification(self, plan_id):
             
             # Send an email if the Director has an email address.
             if director.email:
-                email_config = settings.MAILERS["default"]
-
-                with get_connection(
-                    backend=email_config["BACKEND"],
-                    **email_config["OPTIONS"]
-                ) as email_connection:
-
-                    send_mail(
-                        subject=subject,
-                        message=message,
-                        from_email=settings.DEFAULT_FROM_EMAIL,
-                        recipient_list=[director.email],
-                        connection=email_connection,
-                        fail_silently=False,
-                    )
+                send_mail(
+                    subject=subject,
+                    message=message,
+                    from_email=settings.DEFAULT_FROM_EMAIL,
+                    recipient_list=[director.email],
+                    using="default",
+                    fail_silently=False,
+                )
 
         return f"Notifications processed for audit plan {plan_id}."
 
@@ -120,21 +122,14 @@ def send_project_created_notification(self, project_id):
 
             # Send the email if the QMS user has an email address
             if user.email:
-                email_config = settings.MAILERS["default"]
-
-                with get_connection(
-                    backend=email_config["BACKEND"],
-                    **email_config["OPTIONS"]
-                ) as email_connection:
-
-                    send_mail(
-                        subject=subject,
-                        message=message,
-                        from_email=settings.DEFAULT_FROM_EMAIL,
-                        recipient_list=[user.email],
-                        connection=email_connection,
-                        fail_silently=False,
-                    )
+                send_mail(
+                    subject=subject,
+                    message=message,
+                    from_email=settings.DEFAULT_FROM_EMAIL,
+                    recipient_list=[user.email],
+                    using="default",
+                    fail_silently=False,
+                )
 
         return f"Project notification processed for project {project_id}."
 
@@ -192,21 +187,14 @@ def send_auditor_assignment_notification(self, assignment_id):
         # Send email only if a notification already existed
         # or was just created. See the retry note below.
         if auditor.email:
-            email_config = settings.MAILERS["default"]
-
-            with get_connection(
-                backend=email_config["BACKEND"],
-                **email_config["OPTIONS"]
-            ) as email_connection:
-
-                send_mail(
-                    subject=subject,
-                    message=message,
-                    from_email=settings.DEFAULT_FROM_EMAIL,
-                    recipient_list=[auditor.email],
-                    connection=email_connection,
-                    fail_silently=False,
-                )
+            send_mail(
+                subject=subject,
+                message=message,
+                from_email=settings.DEFAULT_FROM_EMAIL,
+                recipient_list=[auditor.email],
+                using="default",
+                fail_silently=False,
+            )
 
         return (
             f"Auditor assignment notification processed "
@@ -224,121 +212,282 @@ def send_auditor_assignment_notification(self, assignment_id):
 @shared_task(bind=True, max_retries=3, default_retry_delay=60)
 def send_scheduled_audit_reminders(self):
     try:
-        today = timezone.localdate()
-        print(today)
-        
-        reminder_days_list = [15, 7]
+        reminder_timezone = ZoneInfo(settings.TIME_ZONE)
+        today = timezone.localdate(timezone=reminder_timezone)
+        _recover_incomplete_audit_reminders()
 
-        for reminder_days in reminder_days_list:
-
+        for reminder_days in settings.AUDIT_REMINDER_DAYS:
             target_date = today + timedelta(days=reminder_days)
-
+            day_start = datetime.combine(
+                target_date,
+                time.min,
+                tzinfo=reminder_timezone,
+            )
+            next_day_start = day_start + timedelta(days=1)
             schedules = AuditSchedule.objects.filter(
-                scheduled_start__date=target_date,
+                scheduled_start__gte=day_start,
+                scheduled_start__lt=next_day_start,
                 status__in=[
                     AuditSchedule.Status.SCHEDULED,
                     AuditSchedule.Status.CONFIRMED,
                 ],
-                audit__status__in=[
-                    "ASSIGNED",
-                    "IN_PROGRESS",
-                ],
+                audit__status=Audit.Status.ASSIGNED,
             ).select_related(
                 "audit",
                 "audit__project",
                 "audit__framework",
             )
-            print(schedules)
             for schedule in schedules:
-
                 audit = schedule.audit
-
-                assignments = AuditorAssignment.objects.filter(
-                    audit=audit
-                ).select_related("auditor")
-
-                for assignment in assignments:
-
-                    auditor = assignment.auditor
-
-                    # Check whether this reminder was already sent.
-                    already_sent = AuditReminderLog.objects.filter(
-                        audit=audit,
-                        auditor=auditor,
-                        reminder_days=reminder_days,
-                    ).exists()
-
-                    if already_sent:
-                        continue
-
-                    subject = (
-                        f"Audit Reminder - {audit.audit_code} - "
-                        f"{reminder_days} Days Remaining"
-                    )
-
-                    message = (
-                        f"Dear {auditor.username},\n\n"
-                        f"This is a reminder that your internal audit "
-                        f"is scheduled in {reminder_days} days.\n\n"
-                        f"Audit Code: {audit.audit_code}\n"
-                        f"Project: {audit.project.name}\n"
-                        f"Framework: {audit.framework.name}\n"
-                        f"Assignment Type: "
-                        f"{assignment.get_assignment_type_display()}\n"
-                        f"Scheduled Start: {schedule.scheduled_start}\n"
-                        f"Scheduled End: {schedule.scheduled_end}\n\n"
-                        "Please prepare for the upcoming audit and "
-                        "ensure your auditor orientation is completed.\n\n"
-                        "Regards,\nQMS System"
-                    )
-
-                    # Create in-app notification.
-                    Notification.objects.get_or_create(
-                        recipient=auditor,
-                        notification_type=(
-                            Notification.NotificationType.AUDIT_REMINDER
-                        ),
-                        title=subject,
-                        defaults={
-                            "message": message,
-                            "is_read": False,
-                        },
-                    )
-                    print(auditor.email)
-                    print('harjotttttt')
-                    # Send email if the auditor has an email address.
-                    if auditor.email:
-                        email_config = settings.MAILERS["default"]
-                        email_options = email_config["OPTIONS"]
-
-                        print("SMTP HOST:", email_options.get("host"))
-                        print("SMTP PORT:", email_options.get("port"))
-                        print("USERNAME CONFIGURED:", bool(email_options.get("username")))
-                        print("PASSWORD CONFIGURED:", bool(email_options.get("password")))
-                        print("TLS:", email_options.get("use_tls"))
-
-                        with get_connection(
-                            backend=email_config["BACKEND"],
-                            **email_config["OPTIONS"]
-                        ) as email_connection:
-
-                            send_mail(
-                                subject=subject,
-                                message=message,
-                                from_email=settings.DEFAULT_FROM_EMAIL,
-                                recipient_list=[auditor.email],
-                                connection=email_connection,
-                                fail_silently=False,
-                            )
-
-                    # Record the reminder after successful processing.
-                    AuditReminderLog.objects.create(
-                        audit=audit,
-                        auditor=auditor,
+                for recipient, recipient_role in (
+                    _audit_reminder_recipient_roles(audit).values()
+                ):
+                    _deliver_audit_reminder(
+                        schedule=schedule,
+                        recipient=recipient,
+                        recipient_role=recipient_role,
                         reminder_days=reminder_days,
                     )
 
         return "Scheduled audit reminders processed successfully."
 
     except Exception as exc:
+        logger.exception("Scheduled audit reminder delivery failed.")
         raise self.retry(exc=exc)
+
+
+def _audit_reminder_recipient_roles(audit):
+    recipient_roles = {}
+    assignments = AuditorAssignment.objects.filter(
+        audit=audit
+    ).select_related("auditor")
+    for assignment in assignments:
+        recipient_roles[assignment.auditor_id] = (
+            assignment.auditor,
+            assignment.get_assignment_type_display(),
+        )
+
+    team_members = ProjectMember.objects.filter(
+        project=audit.project
+    ).select_related("employee")
+    for membership in team_members:
+        if membership.employee_id in recipient_roles:
+            user, role = recipient_roles[membership.employee_id]
+            recipient_roles[membership.employee_id] = (
+                user,
+                f"{role} and audited project team member",
+            )
+        else:
+            recipient_roles[membership.employee_id] = (
+                membership.employee,
+                "audited project team member",
+            )
+    return recipient_roles
+
+
+def _recover_incomplete_audit_reminders():
+    now = timezone.now()
+    stale_before = now - timedelta(
+        seconds=settings.AUDIT_REMINDER_STALE_CLAIM_SECONDS
+    )
+    eligible_schedule = Q(
+        audit__status=Audit.Status.ASSIGNED,
+        audit__schedule__status__in=[
+            AuditSchedule.Status.SCHEDULED,
+            AuditSchedule.Status.CONFIRMED,
+        ],
+        audit__schedule__scheduled_start__gt=now,
+        schedule_revision=F("audit__schedule__schedule_revision"),
+    )
+    incomplete_stale_claims = (
+        Q(status=AuditReminderLog.Status.PENDING)
+        | Q(
+            status=AuditReminderLog.Status.SENDING,
+            claimed_at__lt=stale_before,
+        )
+    )
+    AuditReminderLog.objects.filter(
+        incomplete_stale_claims
+    ).exclude(eligible_schedule).update(
+        status=AuditReminderLog.Status.FAILED,
+        claimed_at=None,
+        claim_token=None,
+        last_error="Reminder was not delivered because its audit is no longer eligible.",
+    )
+
+    claimable_states = (
+        Q(status__in=[
+            AuditReminderLog.Status.PENDING,
+            AuditReminderLog.Status.FAILED,
+        ])
+        | Q(
+            status=AuditReminderLog.Status.SENDING,
+            claimed_at__isnull=True,
+        )
+        | Q(
+            status=AuditReminderLog.Status.SENDING,
+            claimed_at__lt=stale_before,
+        )
+    )
+    logs = AuditReminderLog.objects.filter(
+        claimable_states,
+        eligible_schedule,
+    ).select_related(
+        "audit",
+        "audit__project",
+        "audit__framework",
+        "audit__schedule",
+        "recipient",
+    )
+
+    for log in logs:
+        recipient_role = _audit_reminder_recipient_roles(log.audit).get(
+            log.recipient_id
+        )
+        if recipient_role is None:
+            AuditReminderLog.objects.filter(
+                pk=log.pk,
+                status=log.status,
+            ).update(
+                status=AuditReminderLog.Status.FAILED,
+                claimed_at=None,
+                claim_token=None,
+                last_error="Reminder recipient is no longer assigned.",
+            )
+            continue
+        _, role = recipient_role
+        _deliver_audit_reminder(
+            schedule=log.audit.schedule,
+            recipient=log.recipient,
+            recipient_role=role,
+            reminder_days=log.reminder_days,
+        )
+
+
+def _claim_audit_reminder(log_id):
+    now = timezone.now()
+    stale_before = now - timedelta(
+        seconds=settings.AUDIT_REMINDER_STALE_CLAIM_SECONDS
+    )
+    claimable_states = (
+        Q(status__in=[
+            AuditReminderLog.Status.PENDING,
+            AuditReminderLog.Status.FAILED,
+        ])
+        | Q(
+            status=AuditReminderLog.Status.SENDING,
+            claimed_at__isnull=True,
+        )
+        | Q(
+            status=AuditReminderLog.Status.SENDING,
+            claimed_at__lt=stale_before,
+        )
+    )
+    claim_token = uuid.uuid4()
+    claimed = AuditReminderLog.objects.filter(
+        pk=log_id
+    ).filter(claimable_states).update(
+        status=AuditReminderLog.Status.SENDING,
+        claimed_at=now,
+        claim_token=claim_token,
+        attempts=F("attempts") + 1,
+        last_error="",
+    )
+    return claim_token if claimed == 1 else None
+
+
+def _deliver_audit_reminder(
+    *,
+    schedule,
+    recipient,
+    recipient_role,
+    reminder_days,
+):
+    audit = schedule.audit
+    subject = (
+        f"Audit Reminder - {audit.audit_code} - "
+        f"{reminder_days} Days Remaining"
+    )
+    message = (
+        f"Dear {recipient.username},\n\n"
+        f"This is a reminder that the internal audit is scheduled in "
+        f"{reminder_days} days.\n\n"
+        f"Audit Code: {audit.audit_code}\n"
+        f"Project: {audit.project.name}\n"
+        f"Framework: {audit.framework.name}\n"
+        f"Recipient Role: {recipient_role}\n"
+        f"Scheduled Start: {schedule.scheduled_start}\n"
+        f"Scheduled End: {schedule.scheduled_end}\n\n"
+        "Please prepare for the upcoming audit.\n\n"
+        "Regards,\nQMS System"
+    )
+
+    log, _ = AuditReminderLog.objects.get_or_create(
+        audit=audit,
+        recipient=recipient,
+        reminder_days=reminder_days,
+        schedule_revision=schedule.schedule_revision,
+        defaults={"status": AuditReminderLog.Status.PENDING},
+    )
+    claim_token = _claim_audit_reminder(log.pk)
+    if claim_token is None:
+        return False
+
+    try:
+        Notification.objects.get_or_create(
+            reminder_log=log,
+            defaults={
+                "recipient": recipient,
+                "notification_type": (
+                    Notification.NotificationType.AUDIT_REMINDER
+                ),
+                "title": subject,
+                "message": message,
+                "is_read": False,
+            },
+        )
+
+        if recipient.email:
+            sent_count = send_mail(
+                subject=subject,
+                message=message,
+                from_email=settings.DEFAULT_FROM_EMAIL,
+                recipient_list=[recipient.email],
+                using="default",
+                fail_silently=False,
+            )
+            if sent_count != 1:
+                raise RuntimeError(
+                    f"Email backend reported {sent_count} messages sent."
+                )
+    except Exception as exc:
+        AuditReminderLog.objects.filter(
+            pk=log.pk,
+            status=AuditReminderLog.Status.SENDING,
+            claim_token=claim_token,
+        ).update(
+            status=AuditReminderLog.Status.FAILED,
+            claimed_at=None,
+            claim_token=None,
+            last_error=str(exc)[:4000],
+        )
+        raise
+
+    completed = AuditReminderLog.objects.filter(
+        pk=log.pk,
+        status=AuditReminderLog.Status.SENDING,
+        claim_token=claim_token,
+    ).update(
+        status=AuditReminderLog.Status.SENT,
+        sent_at=timezone.now(),
+        claimed_at=None,
+        claim_token=None,
+        last_error="",
+    )
+    if completed != 1:
+        logger.warning(
+            "Reminder delivery claim expired before completion: log=%s",
+            log.pk,
+        )
+        return False
+    return True

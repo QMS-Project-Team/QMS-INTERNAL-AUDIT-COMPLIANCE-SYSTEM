@@ -759,8 +759,11 @@ class AuditScheduleViewSet(viewsets.ModelViewSet):
             status=AuditSchedule.Status.SCHEDULED
         )
 
+    @transaction.atomic
     def perform_update(self, serializer):
-        schedule = self.get_object()
+        schedule = AuditSchedule.objects.select_for_update().get(
+            pk=self.get_object().pk
+        )
 
         if schedule.status == AuditSchedule.Status.CONFIRMED:
             raise serializers.ValidationError(

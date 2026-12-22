@@ -228,24 +228,32 @@ class AuditReminderLogAdmin(admin.ModelAdmin):
     list_display = (
         "id",
         "audit",
-        "auditor",
+        "recipient",
         "reminder_days",
+        "schedule_revision",
+        "status",
+        "attempts",
+        "claimed_at",
         "sent_at",
     )
 
     list_filter = (
         "reminder_days",
+        "status",
         "sent_at",
     )
 
     search_fields = (
         "audit__audit_code",
-        "auditor__username",
-        "auditor__employee_id",
+        "recipient__username",
+        "recipient__employee_id",
     )
 
     readonly_fields = (
+        "claim_token",
+        "claimed_at",
         "sent_at",
+        "last_error",
     )
 
     ordering = ("-sent_at",)

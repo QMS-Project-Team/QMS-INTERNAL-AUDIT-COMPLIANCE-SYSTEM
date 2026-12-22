@@ -15,8 +15,12 @@ pip install -r requirements.txt
 python manage.py migrate
 python manage.py runserver
 
-celery -A config worker --loglevel=INFO --pool=solo // issue for not reconnecting can be multiple port
+celery -A config worker --loglevel=INFO --pool=solo
+celery -A config beat --loglevel=INFO
 ```
+
+Run the worker and Beat in separate terminals, with only one Beat process for
+the project. The audit reminder schedule runs daily at 08:00 Asia/Kolkata.
 
 `Backend/db.sqlite3` is committed with the shared dev data. To load users into an empty database run
 `python manage.py import_dummy_users dummy_users.csv`. Run the tests with `python manage.py test`.
