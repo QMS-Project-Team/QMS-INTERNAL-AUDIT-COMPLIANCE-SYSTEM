@@ -86,6 +86,10 @@ class AuditSchedule(models.Model):
     scheduled_start = models.DateTimeField()
     scheduled_end = models.DateTimeField()
 
+    # Incremented whenever the editable scheduled start changes. Reminder
+    # history is retained while a new schedule gets its own reminder keys.
+    schedule_revision = models.PositiveIntegerField(default=1, editable=False)
+
     status = models.CharField(
         max_length=20,
         choices=Status.choices,
@@ -106,6 +110,27 @@ class AuditSchedule(models.Model):
             raise ValidationError(
                 "Scheduled end must be after scheduled start."
             )
+
+    def save(self, *args, **kwargs):
+        if self.pk:
+            previous = AuditSchedule.objects.filter(pk=self.pk).values(
+                "scheduled_start",
+                "schedule_revision",
+            ).first()
+            if previous:
+                changed_start = (
+                    previous["scheduled_start"] != self.scheduled_start
+                )
+                self.schedule_revision = previous["schedule_revision"] + int(
+                    changed_start
+                )
+                update_fields = kwargs.get("update_fields")
+                if changed_start and update_fields is not None:
+                    kwargs["update_fields"] = set(update_fields) | {
+                        "schedule_revision"
+                    }
+
+        super().save(*args, **kwargs)
 
     @property
     def t15_date(self):
@@ -482,6 +507,14 @@ class Notification(models.Model):
         related_name="notifications",
     )
 
+    reminder_log = models.OneToOneField(
+        "AuditReminderLog",
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="notification",
+    )
+
     notification_type = models.CharField(
         max_length=2,
         choices=NotificationType.choices,
@@ -501,10 +534,11 @@ class Notification(models.Model):
             f"{self.recipient}"
         )
 class AuditReminderLog(models.Model):
-
-    class ReminderType(models.IntegerChoices):
-        FIFTEEN_DAYS = 15, "15 Days Before"
-        SEVEN_DAYS = 7, "7 Days Before"
+    class Status(models.TextChoices):
+        PENDING = "PENDING", "Pending"
+        SENDING = "SENDING", "Sending"
+        FAILED = "FAILED", "Failed"
+        SENT = "SENT", "Sent"
 
     audit = models.ForeignKey(
         Audit,
@@ -512,29 +546,49 @@ class AuditReminderLog(models.Model):
         related_name="reminder_logs"
     )
 
-    auditor = models.ForeignKey(
+    recipient = models.ForeignKey(
         User,
         on_delete=models.CASCADE,
         related_name="audit_reminder_logs"
     )
 
-    reminder_days = models.PositiveSmallIntegerField(
-        choices=ReminderType.choices
+    reminder_days = models.PositiveSmallIntegerField()
+
+    schedule_revision = models.PositiveIntegerField(default=1)
+
+    status = models.CharField(
+        max_length=10,
+        choices=Status.choices,
+        default=Status.PENDING,
     )
 
-    sent_at = models.DateTimeField(auto_now_add=True)
+    attempts = models.PositiveSmallIntegerField(default=0)
+
+    claimed_at = models.DateTimeField(null=True, blank=True)
+
+    claim_token = models.UUIDField(null=True, blank=True)
+
+    last_error = models.TextField(blank=True)
+
+    sent_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         constraints = [
             models.UniqueConstraint(
-                fields=["audit", "auditor", "reminder_days"],
-                name="unique_audit_auditor_reminder"
+                fields=[
+                    "audit",
+                    "recipient",
+                    "reminder_days",
+                    "schedule_revision",
+                ],
+                name="unique_audit_reminder_delivery",
             )
         ]
 
     def __str__(self):
         return (
             f"{self.audit.audit_code} - "
-            f"{self.auditor.username} - "
-            f"{self.reminder_days} Days"
+            f"{self.recipient.username} - "
+            f"{self.reminder_days} Days - "
+            f"{self.get_status_display()}"
         )

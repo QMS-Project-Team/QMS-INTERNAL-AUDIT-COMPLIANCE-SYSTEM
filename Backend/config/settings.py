@@ -11,6 +11,7 @@ https://docs.djangoproject.com/en/6.1/ref/settings/
 """
 
 from pathlib import Path
+from django.core.exceptions import ImproperlyConfigured
 
 from celery.schedules import crontab
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
@@ -53,8 +54,6 @@ INSTALLED_APPS = [
     'projects',
     'frameworks',
     'audits',
-    'django_celery_beat'
-
 ]
 
 MIDDLEWARE = [
@@ -125,7 +124,7 @@ AUTH_PASSWORD_VALIDATORS = [
 
 LANGUAGE_CODE = 'en-us'
 
-TIME_ZONE = 'UTC'
+TIME_ZONE = "Asia/Kolkata"
 
 USE_I18N = True
 
@@ -206,6 +205,46 @@ CORS_ALLOW_HEADERS = [
     "x-requested-with",
 ]
 
+# Audit reminder offsets are configurable as a comma-separated list, for
+# example AUDIT_REMINDER_DAYS=15,7,2,1. Keep the existing 15/7 reminders and
+# add the QMS-37 2/1-day reminders by default.
+try:
+    AUDIT_REMINDER_DAYS = tuple(
+        int(value.strip())
+        for value in os.environ.get(
+            "AUDIT_REMINDER_DAYS",
+            "15,7,2,1",
+        ).split(",")
+        if value.strip()
+    )
+except ValueError as exc:
+    raise ImproperlyConfigured(
+        "AUDIT_REMINDER_DAYS must be comma-separated positive integers."
+    ) from exc
+
+if (
+    not AUDIT_REMINDER_DAYS
+    or any(days <= 0 or days > 32767 for days in AUDIT_REMINDER_DAYS)
+    or len(set(AUDIT_REMINDER_DAYS)) != len(AUDIT_REMINDER_DAYS)
+):
+    raise ImproperlyConfigured(
+        "AUDIT_REMINDER_DAYS must contain unique integers from 1 to 32767."
+    )
+
+try:
+    AUDIT_REMINDER_STALE_CLAIM_SECONDS = int(
+        os.environ.get("AUDIT_REMINDER_STALE_CLAIM_SECONDS", "900")
+    )
+except ValueError as exc:
+    raise ImproperlyConfigured(
+        "AUDIT_REMINDER_STALE_CLAIM_SECONDS must be a positive integer."
+    ) from exc
+
+if AUDIT_REMINDER_STALE_CLAIM_SECONDS <= 0:
+    raise ImproperlyConfigured(
+        "AUDIT_REMINDER_STALE_CLAIM_SECONDS must be a positive integer."
+    )
+
 # Celery configuration
 CELERY_BROKER_URL = "redis://127.0.0.1:6379/0"
 CELERY_RESULT_BACKEND = "redis://127.0.0.1:6379/1"
@@ -218,13 +257,12 @@ CELERY_TIMEZONE = TIME_ZONE
 CELERY_ENABLE_UTC = USE_TZ
 
 
-CELERY_BEAT_SCHEDULER = (
-    "django_celery_beat.schedulers:DatabaseScheduler"
-)
-
-CELERY_TIMEZONE = "Asia/Kolkata"
-
-CELERY_ENABLE_UTC = True
+CELERY_BEAT_SCHEDULE = {
+    "send-scheduled-audit-reminders-daily": {
+        "task": "audits.tasks.send_scheduled_audit_reminders",
+        "schedule": crontab(hour=8, minute=0),
+    },
+}
 
 # EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
 
